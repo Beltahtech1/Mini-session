@@ -11,15 +11,15 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
 const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app';
+const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app').split(',').map(value => value.trim()).filter(Boolean);
 const jobs = new Map();
 const requestWindows = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin === FRONTEND_ORIGIN) {
-    res.setHeader('Access-Control-Allow-Origin', FRONTEND_ORIGIN);
+  if (origin && FRONTEND_ORIGINS.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
