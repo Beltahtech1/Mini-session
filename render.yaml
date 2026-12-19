@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: beltah-md-sessions
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    disk:
+      name: beltah-session-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+      - key: MAX_ACTIVE_JOBS
+        value: "4"
