@@ -252,6 +252,7 @@ async function createSession({ mode, duration, phone, profile }) {
         await new Promise(resolve => setTimeout(resolve, 300));
         const linkedNumber = cleanPhone(phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0]);
         job.session = exportAuth(authDir, linkedNumber);
+        await saveSessionRecord(job);
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
       } catch (e) {
@@ -294,19 +295,31 @@ app.post('/api/session', async (req, res) => {
     res.json(publicJob(job));
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.get('/api/session/:id', (req, res) => {
+app.get('/api/session/:id', async (req, res) => {
   const job = jobs.get(req.params.id);
-  if (!job) return res.status(404).json({ error: 'Session request not found or expired.' });
-  res.json({
-    ...publicJob(job),
-    session: job.status === 'connected' ? job.session : null,
-    sessionDelivered: Boolean(job.sessionDelivered),
-    superSudoNotified: Boolean(job.superSudoNotified)
-  });
+  if (job) {
+    return res.json({
+      ...publicJob(job),
+      session: job.status === 'connected' ? job.session : null,
+      sessionDelivered: Boolean(job.sessionDelivered),
+      superSudoNotified: Boolean(job.superSudoNotified)
+    });
+  }
+  try {
+    const stored = await readStoredSession(req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Session request not found or expired.' });
+    return res.json({ ...stored, sessionDelivered: true, superSudoNotified: true });
+  } catch {
+    return res.status(503).json({ error: 'Could not retrieve the stored session.' });
+  }
 });
 app.delete('/api/session/:id', async (req, res) => {
   const job = jobs.get(req.params.id);
   if (job) await stopJob(job, true);
+  try {
+    const collection = await getSessionsCollection();
+    await collection.deleteOne({ _id: req.params.id });
+  } catch {}
   res.json({ success: true });
 });
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'Beltah-MD Sessions' }));
