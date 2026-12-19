@@ -1,23 +1,62 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#101216"><meta name="description" content="Generate BELTAH-MD WhatsApp sessions with pairing code or QR.">
-  <title>Beltah-MD Sessions | Beltah Tech</title><link rel="stylesheet" href="/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#075e54">
+  <meta name="description" content="A simple, secure BELTAH-MD WhatsApp session generator by Beltah Tech.">
+  <title>BELTAH-MD Sessions | Beltah Tech</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><a class="brand" href="/">BELTAH<span>TECH</span><small> BELTAH-MD SESSIONS</small></a><a class="channel" href="https://whatsapp.com/channel/0029Vb7MQIbJUM2bMMV5PM1O" target="_blank" rel="noreferrer">View Channel ↗</a></header>
-<main>
-  <section class="intro"><p class="eyebrow">WHATSAPP AUTHENTICATION</p><h1>Connect your <em>WhatsApp.</em></h1><p class="sub">Generate a session for your BELTAH-MD deployment. Choose your connection method and session duration.</p></section>
-  <section class="panel">
-    <div class="field"><label>Connection method</label><div class="choices"><button class="choice active" data-mode="pairing">Pairing code</button><button class="choice" data-mode="qr">QR code</button></div></div>
-    <div class="field"><label>Session duration</label><div class="choices"><button class="choice active" data-duration="long">Long session</button><button class="choice" data-duration="short">Short · 30 min</button></div><p class="hint">Long sessions remain on the host's persistent storage. Short sessions are automatically deleted after 30 minutes.</p></div>
-    <div class="field"><label for="access-key">Service access key</label><input id="access-key" type="password" autocomplete="off" placeholder="Enter the key provided by the service administrator"><p class="hint">Your key is sent only to the session backend and is not stored by this page.</p></div>\n    <div class="field" id="phone-field"><label for="phone">WhatsApp number with country code</label><input id="phone" inputmode="numeric" autocomplete="tel" placeholder="e.g. 254712345678"><p class="hint">Use digits only. Do not include + or spaces.</p></div>
-    <div class="field"><label for="profile">Client identity</label><p class="hint">Pairing-code login uses a compatible Chrome identity; QR login uses the profile selected here.</p><select id="profile"><option value="chrome-linux">Chrome · Linux</option><option value="chrome-windows">Chrome · Windows</option><option value="chrome-mac">Chrome · macOS</option><option value="safari">Safari · macOS</option><option value="firefox">Firefox · macOS</option></select></div>
-    <button class="primary" id="generate">Generate session <span>→</span></button>
-    <p class="notice">Never share your session string. Anyone who has it may be able to access your WhatsApp account.</p>
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Beltah Tech home">
+    <span class="brand-mark">B</span>
+    <span class="brand-copy"><strong>BELTAH<span>TECH</span></strong><small>SESSION GENERATOR</small></span>
+  </a>
+  <a class="channel-link" href="https://whatsapp.com/channel/0029Vb7MQIbJUM2bMMV5PM1O" target="_blank" rel="noreferrer">WhatsApp Channel <span aria-hidden="true">↗</span></a>
+</header>
+<main class="shell">
+  <section class="hero">
+    <div class="eyebrow"><span class="live-dot"></span> BELTAH-MD AUTHENTICATION</div>
+    <h1>Connect your<br><span>WhatsApp account.</span></h1>
+    <p class="hero-copy">Generate a secure session for your BELTAH-MD bot. Simple setup, clear steps, no unnecessary clutter.</p>
   </section>
-  <section class="result hidden" id="result"><div class="result-head"><span class="eyebrow">SESSION STATUS</span><span id="status" class="status">Starting</span></div><div id="result-content"></div></section>
-  <footer>Built by <strong>Beltah Tech</strong> · Keep your session private.</footer>
-</main><script src="/config.js"></script><script src="/app.js"></script>
-</body></html>
+  <section class="generator" aria-label="Session generator">
+    <div class="section-heading"><div><span class="step">01</span><h2>Connection method</h2></div><span class="secure-label">SECURE SETUP</span></div>
+    <div class="segmented">
+      <button class="choice active" data-mode="pairing" type="button"><span class="choice-icon">#</span><span><strong>Pairing code</strong><small>Link with phone number</small></span></button>
+      <button class="choice" data-mode="qr" type="button"><span class="choice-icon qr-icon">▦</span><span><strong>QR code</strong><small>Scan from WhatsApp</small></span></button>
+    </div>
+    <div class="section-heading second-heading"><div><span class="step">02</span><h2>Session duration</h2></div></div>
+    <div class="duration-options">
+      <button class="duration-choice active" data-duration="long" type="button"><span class="radio-dot"></span><span><strong>Long session</strong><small>Keep session on host storage</small></span></button>
+      <button class="duration-choice" data-duration="short" type="button"><span class="radio-dot"></span><span><strong>Short session</strong><small>Automatically expires after 30 minutes</small></span></button>
+    </div>
+    <div class="field" id="phone-field">
+      <label for="phone">WhatsApp phone number</label>
+      <div class="input-wrap"><span class="input-prefix">+</span><input id="phone" inputmode="numeric" autocomplete="tel" placeholder="254 712 345 678" aria-describedby="phone-help"></div>
+      <p class="hint" id="phone-help">Include your country code. Enter digits only; no spaces are required.</p>
+    </div>
+    <div class="field">
+      <label for="profile">Device / browser identity</label>
+      <select id="profile"><option value="chrome-linux">Chrome · Linux</option><option value="chrome-windows">Chrome · Windows</option><option value="chrome-mac">Chrome · macOS</option><option value="safari">Safari · macOS</option><option value="firefox">Firefox · macOS</option></select>
+    </div>
+    <div class="field">
+      <label for="access-key">Service access key</label>
+      <input id="access-key" type="password" autocomplete="off" placeholder="Enter your access key">
+      <p class="hint">Your access key is sent securely to the session service.</p>
+    </div>
+    <button class="primary" id="generate" type="button">Generate session <span aria-hidden="true">→</span></button>
+    <div class="privacy-note"><span class="lock-icon">▣</span><p><strong>Keep your session private.</strong> Your session credential can grant access to your WhatsApp account. Never share it with anyone.</p></div>
+  </section>
+  <section class="result hidden" id="result" aria-live="polite"><div class="result-head"><span class="eyebrow">SESSION STATUS</span><span id="status" class="status">Starting</span></div><div id="result-content"></div></section>
+  <footer><span>© 2026 Beltah Tech</span><span>Built for <strong>BELTAH-MD</strong></span></footer>
+</main>
+<script src="/config.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
