@@ -33,7 +33,7 @@ function safeRemove(dir) {
   const resolved = path.resolve(dir || '');
   if (resolved.startsWith(DATA_DIR + path.sep)) fs.rmSync(resolved, { recursive: true, force: true });
 }
-function exportAuth(dir) {
+function exportAuth(dir, phoneNumber) {
   const files = {};
   function walk(current) {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
@@ -47,6 +47,7 @@ function exportAuth(dir) {
   walk(dir);
   return 'BELTAH-MD~' + Buffer.from(JSON.stringify({
     format: 'BELTAH-MD-AUTH-V1',
+    phoneNumber: phoneNumber || null,
     createdAt: new Date().toISOString(),
     files
   })).toString('base64url');
@@ -79,7 +80,7 @@ async function createSession({ mode, duration, phone, profile }) {
   const authDir = path.join(DATA_DIR, duration === 'long' ? 'long-sessions' : 'short-sessions', id);
   fs.mkdirSync(authDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  const job = { id, mode, duration, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false };
+  const job = { id, mode, duration, phone, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false, credsWrite: Promise.resolve() };
   jobs.set(id, job);
   const socket = makeWASocket({
     auth: state, browser: profiles[profile](), printQRInTerminal: false,
@@ -87,7 +88,7 @@ async function createSession({ mode, duration, phone, profile }) {
     connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000
   });
   job.socket = socket;
-  socket.ev.on('creds.update', saveCreds);
+  socket.ev.on('creds.update', (update) => { job.credsWrite = saveCreds(update).catch((error) => { job.error = 'Could not persist authentication data: ' + error.message; }); });
   socket.ev.on('connection.update', async (update) => {
     if (update.qr && mode === 'qr') {
       try {
@@ -117,9 +118,14 @@ async function createSession({ mode, duration, phone, profile }) {
       job.status = 'connected';
       job.connectedAt = Date.now();
       // Allow creds.update writes to settle before packaging the auth directory.
-      await new Promise(resolve => setTimeout(resolve, 500));
-      try { job.session = exportAuth(authDir); }
-      catch { job.error = 'Could not export session files.'; }
+      await job.credsWrite;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      try {
+        const linkedNumber = phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0];
+        job.session = exportAuth(authDir, linkedNumber);
+        // Close the generator socket without logging out. The imported bot will own the session.
+        socket.end(undefined);
+      } catch { job.error = 'Could not export session files.'; }
       if (duration === 'short') expireJob(job);
     }
     if (update.connection === 'close') {
