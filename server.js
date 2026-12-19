@@ -29,7 +29,7 @@ app.use((req, res, next) => {
 });
 app.use('/api', (req, res, next) => {
   if (!SESSION_API_KEY) return res.status(503).json({ error: 'Session service is not configured. Set SESSION_API_KEY on the backend host.' });
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const a = Buffer.from(supplied); const b = Buffer.from(SESSION_API_KEY);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Invalid service access key.' });
   next();
