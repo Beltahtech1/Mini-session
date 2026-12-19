@@ -189,7 +189,7 @@ async function createSession({ mode, duration, phone, profile }) {
       try {
         await job.credsWrite;
         await new Promise(resolve => setTimeout(resolve, 300));
-        const linkedNumber = cleanPhone(state.creds.me?.id || phone);
+        const linkedNumber = cleanPhone(phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0]);
         job.session = exportAuth(authDir, linkedNumber);
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
