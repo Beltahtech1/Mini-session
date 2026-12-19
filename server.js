@@ -10,10 +10,30 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
+const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
+const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app';
 const jobs = new Map();
 const requestWindows = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin === FRONTEND_ORIGIN) {
+    res.setHeader('Access-Control-Allow-Origin', FRONTEND_ORIGIN);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+app.use('/api', (req, res, next) => {
+  if (!SESSION_API_KEY) return res.status(503).json({ error: 'Session service is not configured. Set SESSION_API_KEY on the backend host.' });
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const a = Buffer.from(supplied); const b = Buffer.from(SESSION_API_KEY);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Invalid service access key.' });
+  next();
+});
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.disable('x-powered-by');
