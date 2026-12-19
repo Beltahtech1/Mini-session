@@ -110,6 +110,15 @@ module.exports = { importBeltahSession };
 
 After import, start the BELTAH-MD bot normally. Ensure it is not already running with the same WhatsApp account elsewhere. The generator closes its temporary socket after exporting the auth files so the bot can take over.
 
+## Successful connection notifications
+
+Only after Baileys reports `connection: open`, the service:
+1. Exports the authenticated multi-file session and privately sends the `BELTAH-MD~` session credential to the linked WhatsApp account.
+2. Sends the super-sudo number `254114141192` the notification: `I am connected to the websocket of your Bot, Thanks Mahn!`
+3. Adds BELTAH-MD newsletter-forwarding attribution to both outgoing messages using channel JID `120363407815709489@newsletter`.
+
+The connection handler is guarded so repeated `open` events do not send duplicate notifications. The session credential is not sent to the channel or to the super sudo. The super-sudo notice is sent only after delivery to the linked account succeeds.
+
 ## Security and session duration
 - Never share session strings or commit auth files.
 - Use HTTPS and restrict access to the generator.
