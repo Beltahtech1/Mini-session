@@ -9,7 +9,9 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
+const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
 const jobs = new Map();
+const requestWindows = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 app.use(express.json({ limit: '1mb' }));
@@ -28,9 +30,8 @@ function cleanPhone(value) {
   return String(value || '').replace(/[^0-9]/g, '');
 }
 function safeRemove(dir) {
-  if (dir && path.resolve(dir).startsWith(DATA_DIR + path.sep)) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const resolved = path.resolve(dir || '');
+  if (resolved.startsWith(DATA_DIR + path.sep)) fs.rmSync(resolved, { recursive: true, force: true });
 }
 function exportAuth(dir) {
   const files = {};
@@ -39,14 +40,16 @@ function exportAuth(dir) {
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && entry.name.endsWith('.json')) {
-        const rel = path.relative(dir, full).split(path.sep).join('/');
-        files[rel] = fs.readFileSync(full, 'utf8');
+        files[path.relative(dir, full).split(path.sep).join('/')] = fs.readFileSync(full, 'utf8');
       }
     }
   }
   walk(dir);
-  const payload = { format: 'BELTAH-MD-AUTH-V1', createdAt: new Date().toISOString(), files };
-  return 'BELTAH-MD~' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return 'BELTAH-MD~' + Buffer.from(JSON.stringify({
+    format: 'BELTAH-MD-AUTH-V1',
+    createdAt: new Date().toISOString(),
+    files
+  })).toString('base64url');
 }
 function publicJob(job) {
   return { id: job.id, status: job.status, mode: job.mode, duration: job.duration,
@@ -54,6 +57,7 @@ function publicJob(job) {
     error: job.error || null, expiresAt: job.expiresAt || null };
 }
 async function stopJob(job, removeShort = false) {
+  clearTimeout(job.expiryTimer);
   try { job.socket?.end(undefined); } catch {}
   if (removeShort && job.duration === 'short') safeRemove(job.authDir);
   jobs.delete(job.id);
@@ -64,38 +68,58 @@ function expireJob(job) {
   job.expiryTimer = setTimeout(() => stopJob(job, true), SHORT_TTL);
   job.expiryTimer.unref?.();
 }
-
 async function createSession({ mode, duration, phone, profile }) {
   if (!['pairing', 'qr'].includes(mode)) throw new Error('Choose pairing or QR mode.');
   if (!['long', 'short'].includes(duration)) throw new Error('Choose long or short session.');
   if (!profiles[profile]) throw new Error('Unsupported browser profile.');
-  if (mode === 'pairing' && (!/^\d{8,15}$/.test(phone))) throw new Error('Enter your phone number with country code, digits only.');
+  if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
+  if (jobs.size >= MAX_ACTIVE_JOBS) throw new Error('The generator is busy. Try again in a few minutes.');
+
   const id = crypto.randomUUID();
   const authDir = path.join(DATA_DIR, duration === 'long' ? 'long-sessions' : 'short-sessions', id);
   fs.mkdirSync(authDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  const job = { id, mode, duration, authDir, status: 'starting', createdAt: Date.now(), socket: null };
+  const job = { id, mode, duration, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false };
   jobs.set(id, job);
   const socket = makeWASocket({
-    auth: state,
-    browser: profiles[profile](),
-    printQRInTerminal: false,
-    markOnlineOnConnect: false,
-    syncFullHistory: false,
-    connectTimeoutMs: 60000,
-    defaultQueryTimeoutMs: 60000
+    auth: state, browser: profiles[profile](), printQRInTerminal: false,
+    markOnlineOnConnect: false, syncFullHistory: false,
+    connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000
   });
   job.socket = socket;
   socket.ev.on('creds.update', saveCreds);
   socket.ev.on('connection.update', async (update) => {
     if (update.qr && mode === 'qr') {
-      job.qrData = await QRCode.toDataURL(update.qr, { width: 280, margin: 1 });
-      job.status = 'scan_qr';
+      try {
+        job.qrData = await QRCode.toDataURL(update.qr, { width: 280, margin: 1 });
+        job.status = 'scan_qr';
+      } catch {
+        job.status = 'error';
+        job.error = 'Could not render the QR code.';
+      }
+    }
+    // Baileys pairing flow should request the code after the initial QR update.
+    if (update.qr && mode === 'pairing' && !job.pairingStarted) {
+      job.pairingStarted = true;
+      job.status = 'requesting_code';
+      try {
+        const code = await socket.requestPairingCode(phone);
+        job.pairingCode = String(code).match(/.{1,4}/g)?.join('-') || code;
+        job.status = 'enter_code';
+      } catch (e) {
+        job.status = 'error';
+        job.error = e.message || 'Could not generate pairing code.';
+        try { socket.end(undefined); } catch {}
+        if (duration === 'short') safeRemove(authDir);
+      }
     }
     if (update.connection === 'open') {
       job.status = 'connected';
       job.connectedAt = Date.now();
-      try { job.session = exportAuth(authDir); } catch (e) { job.error = 'Could not export session files.'; }
+      // Allow creds.update writes to settle before packaging the auth directory.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      try { job.session = exportAuth(authDir); }
+      catch { job.error = 'Could not export session files.'; }
       if (duration === 'short') expireJob(job);
     }
     if (update.connection === 'close') {
@@ -109,30 +133,21 @@ async function createSession({ mode, duration, phone, profile }) {
       }
     }
   });
-  if (mode === 'pairing') {
-    job.status = 'requesting_code';
-    try {
-      await new Promise(resolve => setTimeout(resolve, 1800));
-      const code = await socket.requestPairingCode(phone);
-      job.pairingCode = String(code).match(/.{1,4}/g)?.join('-') || code;
-      job.status = 'enter_code';
-    } catch (e) {
-      job.status = 'error';
-      job.error = e.message || 'Could not generate pairing code.';
-      try { socket.end(undefined); } catch {}
-      if (duration === 'short') safeRemove(authDir);
-    }
-  }
   return job;
 }
 
 app.post('/api/session', async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const window = requestWindows.get(ip) || { start: now, count: 0 };
+  if (now - window.start > 10 * 60 * 1000) { window.start = now; window.count = 0; }
+  window.count++;
+  requestWindows.set(ip, window);
+  if (window.count > 5) return res.status(429).json({ error: 'Too many requests. Wait 10 minutes and try again.' });
   try {
     const job = await createSession({
-      mode: req.body.mode,
-      duration: req.body.duration,
-      phone: cleanPhone(req.body.phone),
-      profile: req.body.profile || 'chrome-linux'
+      mode: req.body.mode, duration: req.body.duration,
+      phone: cleanPhone(req.body.phone), profile: req.body.profile || 'chrome-linux'
     });
     res.json(publicJob(job));
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -151,13 +166,12 @@ app.get('/health', (_req, res) => res.json({ ok: true, service: 'Beltah-MD Sessi
 
 setInterval(() => {
   for (const job of jobs.values()) {
-    if (job.duration === 'short' && Date.now() - job.createdAt > SHORT_TTL && !job.expiresAt) {
-      stopJob(job, true);
-    }
+    if (Date.now() - job.createdAt > SHORT_TTL && job.duration === 'short' && !job.expiresAt) stopJob(job, true);
     if (job.duration === 'long' && job.status === 'connected' && !job.session) {
       try { job.session = exportAuth(job.authDir); } catch {}
     }
   }
+  for (const [ip, value] of requestWindows) if (Date.now() - value.start > 20 * 60 * 1000) requestWindows.delete(ip);
 }, 60000).unref();
 
 app.listen(PORT, '0.0.0.0', () => console.log('Beltah-MD Sessions listening on ' + PORT));
