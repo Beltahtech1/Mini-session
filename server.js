@@ -83,7 +83,7 @@ async function createSession({ mode, duration, phone, profile }) {
   const job = { id, mode, duration, phone, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false, credsWrite: Promise.resolve() };
   jobs.set(id, job);
   const socket = makeWASocket({
-    auth: state, browser: profiles[profile](), printQRInTerminal: false,
+    auth: state, browser: mode === 'pairing' ? Browsers.macOS('Google Chrome') : profiles[profile](), printQRInTerminal: false,
     markOnlineOnConnect: false, syncFullHistory: false,
     connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000
   });
