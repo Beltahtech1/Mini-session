@@ -74,7 +74,8 @@ async function createSession({ mode, duration, phone, profile }) {
   if (!['long', 'short'].includes(duration)) throw new Error('Choose long or short session.');
   if (!profiles[profile]) throw new Error('Unsupported browser profile.');
   if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
-  if (jobs.size >= MAX_ACTIVE_JOBS) throw new Error('The generator is busy. Try again in a few minutes.');
+  const activeJobs = [...jobs.values()].filter(item => !['connected', 'error', 'disconnected', 'logged_out'].includes(item.status)).length;
+  if (activeJobs >= MAX_ACTIVE_JOBS) throw new Error('The generator is busy. Try again in a few minutes.');
 
   const id = crypto.randomUUID();
   const authDir = path.join(DATA_DIR, duration === 'long' ? 'long-sessions' : 'short-sessions', id);
