@@ -2,6 +2,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { MongoClient } = require('mongodb');
 const QRCode = require('qrcode');
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
 
@@ -11,12 +12,72 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
 const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
+const MONGODB_URI = process.env.MONGODB_URI || '';
+const MONGODB_DB = process.env.MONGODB_DB || 'beltah_md_sessions';
+const SESSION_ENCRYPTION_KEY = process.env.SESSION_ENCRYPTION_KEY || '';
+let mongoClient;
+let sessionsCollection;
 const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app').split(',').map(value => value.trim()).filter(Boolean);
 const CHANNEL_JID = '120363407815709489@newsletter';
 const CHANNEL_NAME = 'BELTAH-MD';
 const SUPER_SUDO_NUMBER = '254114141192';
 const SUPER_SUDO_JID = SUPER_SUDO_NUMBER + '@s.whatsapp.net';
 const SUPER_SUDO_NOTICE = 'I am connected to the websocket of your Bot, Thanks Mahn!';
+
+async function getSessionsCollection() {
+  if (!MONGODB_URI) throw new Error('MongoDB is not configured. Add MONGODB_URI to the backend environment.');
+  if (!/^[a-f0-9]{64}$/i.test(SESSION_ENCRYPTION_KEY)) {
+    throw new Error('SESSION_ENCRYPTION_KEY must be a 64-character hexadecimal key.');
+  }
+  if (!mongoClient) {
+    mongoClient = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
+    await mongoClient.connect();
+    sessionsCollection = mongoClient.db(MONGODB_DB).collection('sessions');
+    await sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
+    await sessionsCollection.createIndex({ phoneNumber: 1, createdAt: -1 });
+  }
+  return sessionsCollection;
+}
+function encryptSession(value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(SESSION_ENCRYPTION_KEY, 'hex'), iv);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') };
+}
+function decryptSession(record) {
+  const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(SESSION_ENCRYPTION_KEY, 'hex'), Buffer.from(record.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
+}
+async function saveSessionRecord(job) {
+  const collection = await getSessionsCollection();
+  const encrypted = encryptSession(job.session);
+  const record = {
+    _id: job.id,
+    phoneNumber: cleanPhone(job.phone || ''),
+    mode: job.mode,
+    duration: job.duration,
+    status: 'connected',
+    createdAt: new Date(job.connectedAt || Date.now()),
+    ...encrypted
+  };
+  if (job.duration === 'short') record.expiresAt = new Date(Date.now() + SHORT_TTL);
+  await collection.replaceOne({ _id: job.id }, record, { upsert: true });
+}
+async function readStoredSession(id) {
+  const collection = await getSessionsCollection();
+  const record = await collection.findOne({ _id: id });
+  if (!record) return null;
+  return {
+    id: record._id,
+    status: record.status,
+    mode: record.mode,
+    duration: record.duration,
+    session: decryptSession(record),
+    expiresAt: record.expiresAt || null
+  };
+}
+
 const jobs = new Map();
 const requestWindows = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -217,6 +278,7 @@ async function createSession({ mode, duration, phone, profile }) {
 }
 
 app.post('/api/session', async (req, res) => {
+  try { await getSessionsCollection(); } catch (error) { return res.status(503).json({ error: error.message }); }
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
   const window = requestWindows.get(ip) || { start: now, count: 0 };
