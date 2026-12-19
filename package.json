@@ -1,0 +1,14 @@
+{
+  "name": "beltah-md-sessions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Beltah Tech WhatsApp session generator for BELTAH-MD",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.24",
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4"
+  }
+}
