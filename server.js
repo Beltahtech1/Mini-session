@@ -96,7 +96,7 @@ app.use((req, res, next) => {
 });
 app.use('/api', (req, res, next) => {
   if (!SESSION_API_KEY) return res.status(503).json({ error: 'Session service is not configured. Set SESSION_API_KEY on the backend host.' });
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const a = Buffer.from(supplied); const b = Buffer.from(SESSION_API_KEY);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Invalid service access key.' });
   next();
@@ -118,7 +118,7 @@ function cleanPhone(value) {
 }
 function toWhatsAppJid(value) {
   const raw = String(value || '').trim();
-  if (raw.includes('@')) return raw.replace(/:\\d+(?=@)/, '');
+  if (raw.includes('@')) return raw.replace(/:\d+(?=@)/, '');
   const number = cleanPhone(raw);
   return number ? number + '@s.whatsapp.net' : '';
 }
@@ -191,7 +191,7 @@ async function deliverConnectionNotifications(job, socket, state) {
   await sendChannelFormatted(
     socket,
     linkedJid,
-    'Your BELTAH-MD session ID is ready. Keep it private and do not share it with anyone:\\n\\n' + job.session
+    'Your BELTAH-MD session ID is ready. Keep it private and do not share it with anyone:\n\n' + job.session
   );
   job.sessionDelivered = true;
 
@@ -203,7 +203,7 @@ async function createSession({ mode, duration, phone, profile }) {
   if (!['pairing', 'qr'].includes(mode)) throw new Error('Choose pairing or QR mode.');
   if (!['long', 'short'].includes(duration)) throw new Error('Choose long or short session.');
   if (!profiles[profile]) throw new Error('Unsupported browser profile.');
-  if (mode === 'pairing' && !/^\\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
+  if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
   const activeJobs = [...jobs.values()].filter(item => !['connected', 'error', 'disconnected', 'logged_out'].includes(item.status)).length;
   if (activeJobs >= MAX_ACTIVE_JOBS) throw new Error('The generator is busy. Try again in a few minutes.');
 
