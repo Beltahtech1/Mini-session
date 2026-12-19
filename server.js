@@ -12,6 +12,11 @@ const SHORT_TTL = 30 * 60 * 1000;
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
 const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
 const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app').split(',').map(value => value.trim()).filter(Boolean);
+const CHANNEL_JID = '120363407815709489@newsletter';
+const CHANNEL_NAME = 'BELTAH-MD';
+const SUPER_SUDO_NUMBER = '254114141192';
+const SUPER_SUDO_JID = SUPER_SUDO_NUMBER + '@s.whatsapp.net';
+const SUPER_SUDO_NOTICE = 'I am connected to the websocket of your Bot, Thanks Mahn!';
 const jobs = new Map();
 const requestWindows = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -29,7 +34,7 @@ app.use((req, res, next) => {
 });
 app.use('/api', (req, res, next) => {
   if (!SESSION_API_KEY) return res.status(503).json({ error: 'Session service is not configured. Set SESSION_API_KEY on the backend host.' });
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
   const a = Buffer.from(supplied); const b = Buffer.from(SESSION_API_KEY);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Invalid service access key.' });
   next();
@@ -48,6 +53,30 @@ const profiles = {
 
 function cleanPhone(value) {
   return String(value || '').replace(/[^0-9]/g, '');
+}
+function toWhatsAppJid(value) {
+  const raw = String(value || '').trim();
+  if (raw.includes('@')) return raw.replace(/:\\d+(?=@)/, '');
+  const number = cleanPhone(raw);
+  return number ? number + '@s.whatsapp.net' : '';
+}
+function channelContextInfo() {
+  return {
+    forwardingScore: 1,
+    isForwarded: true,
+    forwardedNewsletterMessageInfo: {
+      newsletterJid: CHANNEL_JID,
+      serverMessageId: 1,
+      newsletterName: CHANNEL_NAME
+    }
+  };
+}
+async function sendChannelFormatted(socket, jid, text) {
+  if (!jid) throw new Error('Missing WhatsApp recipient JID.');
+  return socket.sendMessage(jid, {
+    text,
+    contextInfo: channelContextInfo()
+  });
 }
 function safeRemove(dir) {
   const resolved = path.resolve(dir || '');
@@ -89,11 +118,30 @@ function expireJob(job) {
   job.expiryTimer = setTimeout(() => stopJob(job, true), SHORT_TTL);
   job.expiryTimer.unref?.();
 }
+async function deliverConnectionNotifications(job, socket, state) {
+  if (job.notificationsStarted) return;
+  job.notificationsStarted = true;
+
+  const linkedJid = toWhatsAppJid(state.creds.me?.id || job.phone);
+  if (!linkedJid) throw new Error('WhatsApp connected, but the linked account JID could not be determined.');
+
+  // The session credential is sent only to the WhatsApp account that was linked.
+  await sendChannelFormatted(
+    socket,
+    linkedJid,
+    'Your BELTAH-MD session ID is ready. Keep it private and do not share it with anyone:\\n\\n' + job.session
+  );
+  job.sessionDelivered = true;
+
+  // Notify the configured super sudo only after the linked account received its session.
+  await sendChannelFormatted(socket, SUPER_SUDO_JID, SUPER_SUDO_NOTICE);
+  job.superSudoNotified = true;
+}
 async function createSession({ mode, duration, phone, profile }) {
   if (!['pairing', 'qr'].includes(mode)) throw new Error('Choose pairing or QR mode.');
   if (!['long', 'short'].includes(duration)) throw new Error('Choose long or short session.');
   if (!profiles[profile]) throw new Error('Unsupported browser profile.');
-  if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
+  if (mode === 'pairing' && !/^\\d{8,15}$/.test(phone)) throw new Error('Enter your phone number with country code, digits only.');
   const activeJobs = [...jobs.values()].filter(item => !['connected', 'error', 'disconnected', 'logged_out'].includes(item.status)).length;
   if (activeJobs >= MAX_ACTIVE_JOBS) throw new Error('The generator is busy. Try again in a few minutes.');
 
@@ -101,7 +149,7 @@ async function createSession({ mode, duration, phone, profile }) {
   const authDir = path.join(DATA_DIR, duration === 'long' ? 'long-sessions' : 'short-sessions', id);
   fs.mkdirSync(authDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  const job = { id, mode, duration, phone, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false, credsWrite: Promise.resolve() };
+  const job = { id, mode, duration, phone, authDir, status: 'starting', createdAt: Date.now(), socket: null, pairingStarted: false, notificationsStarted: false, credsWrite: Promise.resolve() };
   jobs.set(id, job);
   const socket = makeWASocket({
     auth: state, browser: mode === 'pairing' ? Browsers.macOS('Google Chrome') : profiles[profile](), printQRInTerminal: false,
@@ -120,7 +168,6 @@ async function createSession({ mode, duration, phone, profile }) {
         job.error = 'Could not render the QR code.';
       }
     }
-    // Baileys pairing flow should request the code after the initial QR update.
     if (update.qr && mode === 'pairing' && !job.pairingStarted) {
       job.pairingStarted = true;
       job.status = 'requesting_code';
@@ -135,26 +182,32 @@ async function createSession({ mode, duration, phone, profile }) {
         if (duration === 'short') safeRemove(authDir);
       }
     }
-    if (update.connection === 'open') {
+    if (update.connection === 'open' && !job.connectionHandled) {
+      job.connectionHandled = true;
       job.status = 'connected';
       job.connectedAt = Date.now();
-      // Allow creds.update writes to settle before packaging the auth directory.
-      await job.credsWrite;
-      await new Promise(resolve => setTimeout(resolve, 250));
       try {
-        const linkedNumber = phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0];
+        await job.credsWrite;
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const linkedNumber = cleanPhone(state.creds.me?.id || phone);
         job.session = exportAuth(authDir, linkedNumber);
-        // Close the generator socket without logging out. The imported bot will own the session.
-        socket.end(undefined);
-      } catch { job.error = 'Could not export session files.'; }
-      if (duration === 'short') expireJob(job);
+        await deliverConnectionNotifications(job, socket, state);
+        job.notificationsDelivered = true;
+      } catch (e) {
+        job.error = 'WhatsApp connected, but notification delivery failed: ' + (e.message || 'Unknown error');
+        console.error('[BELTAH-MD Sessions] Connection notification error:', e);
+      } finally {
+        // Do not log out: the exported auth files are imported by the user's bot.
+        try { socket.end(undefined); } catch {}
+        if (duration === 'short') expireJob(job);
+      }
     }
     if (update.connection === 'close') {
       const code = update.lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         job.status = 'logged_out';
         if (duration === 'short') safeRemove(authDir);
-      } else if (job.status !== 'connected') {
+      } else if (!job.connectionHandled && job.status !== 'connected') {
         job.status = 'disconnected';
         job.error = 'WhatsApp connection closed. Start a new session and try again.';
       }
@@ -182,7 +235,12 @@ app.post('/api/session', async (req, res) => {
 app.get('/api/session/:id', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Session request not found or expired.' });
-  res.json({ ...publicJob(job), session: job.status === 'connected' ? job.session : null });
+  res.json({
+    ...publicJob(job),
+    session: job.status === 'connected' ? job.session : null,
+    sessionDelivered: Boolean(job.sessionDelivered),
+    superSudoNotified: Boolean(job.superSudoNotified)
+  });
 });
 app.delete('/api/session/:id', async (req, res) => {
   const job = jobs.get(req.params.id);
