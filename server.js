@@ -29,10 +29,11 @@ async function getSessionsCollection() {
   if (!/^[a-f0-9]{64}$/i.test(SESSION_ENCRYPTION_KEY)) {
     throw new Error('SESSION_ENCRYPTION_KEY must be a 64-character hexadecimal key.');
   }
-  if (!mongoClient) {
-    mongoClient = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
-    await mongoClient.connect();
-    sessionsCollection = mongoClient.db(MONGODB_DB).collection('sessions');
+  if (!sessionsCollection) {
+    const client = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
+    await client.connect();
+    mongoClient = client;
+    sessionsCollection = client.db(MONGODB_DB).collection('sessions');
     await sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
     await sessionsCollection.createIndex({ phoneNumber: 1, createdAt: -1 });
   }
@@ -251,12 +252,14 @@ async function createSession({ mode, duration, phone, profile }) {
         await job.credsWrite;
         await new Promise(resolve => setTimeout(resolve, 300));
         const linkedNumber = cleanPhone(phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0]);
+        job.phone = linkedNumber;
         job.session = exportAuth(authDir, linkedNumber);
         await saveSessionRecord(job);
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
       } catch (e) {
-        job.error = 'WhatsApp connected, but notification delivery failed: ' + (e.message || 'Unknown error');
+        job.status = 'error';
+        job.error = 'Session storage or notification failed: ' + (e.message || 'Unknown error');
         console.error('[BELTAH-MD Sessions] Connection notification error:', e);
       } finally {
         // Do not log out: the exported auth files are imported by the user's bot.
