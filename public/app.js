@@ -34,8 +34,8 @@ async function start() {
   clearInterval(pollTimer);
   accessKey = $('access-key').value.trim();
   if (!accessKey) return showError('Enter your service access key.');
-  const phone = $('phone').value.trim();
-  if (mode === 'pairing' && !/^\+?\d{8,15}$/.test(phone)) return showError('Enter a valid WhatsApp number with country code.');
+  const phone = $('phone').value.trim().replace(/\D/g, '');
+  if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) return showError('Enter a valid WhatsApp number with country code.');
 
   $('generate').disabled = true;
   $('generate').textContent = 'Starting secure connection…';
