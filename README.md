@@ -31,6 +31,6 @@ openssl rand -hex 32
 Use one generated value for `SESSION_API_KEY` and another for `SESSION_ENCRYPTION_KEY`.
 
 ## Storage
-Session bundles are encrypted with AES-256-GCM before being saved to MongoDB. Long sessions remain stored until deleted. Temporary sessions expire after 30 minutes.
+Session bundles are encrypted with AES-256-GCM before being saved to MongoDB. Long sessions remain stored until deleted. Temporary session references expire after 30 minutes; import them into your bot before expiry. Long session IDs are self-contained. Session bundles are encrypted in MongoDB.
 
 Keep your MongoDB URI, API key and encryption key private. Never commit your `.env` file or share session strings.
