@@ -219,7 +219,15 @@ async function createSession({ mode, duration, phone, profile }) {
     connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000
   });
   job.socket = socket;
-  socket.ev.on('creds.update', (update) => { job.credsWrite = saveCreds(update).catch((error) => { job.error = 'Could not persist authentication data: ' + error.message; }); });
+  socket.ev.on('creds.update', (update) => {
+    // Serialize credential writes so rapid Baileys updates cannot overwrite one another.
+    job.credsWrite = job.credsWrite
+      .then(() => saveCreds(update))
+      .catch((error) => {
+        job.error = 'Could not persist authentication data: ' + error.message;
+        console.error('[BELTAH-MD Sessions] Credential save failed:', error);
+      });
+  });
   socket.ev.on('connection.update', async (update) => {
     if (update.qr && mode === 'qr') {
       try {
@@ -228,20 +236,6 @@ async function createSession({ mode, duration, phone, profile }) {
       } catch {
         job.status = 'error';
         job.error = 'Could not render the QR code.';
-      }
-    }
-    if (update.qr && mode === 'pairing' && !job.pairingStarted) {
-      job.pairingStarted = true;
-      job.status = 'requesting_code';
-      try {
-        const code = await socket.requestPairingCode(phone);
-        job.pairingCode = String(code).match(/.{1,4}/g)?.join('-') || code;
-        job.status = 'enter_code';
-      } catch (e) {
-        job.status = 'error';
-        job.error = e.message || 'Could not generate pairing code.';
-        try { socket.end(undefined); } catch {}
-        if (duration === 'short') safeRemove(authDir);
       }
     }
     if (update.connection === 'open' && !job.connectionHandled) {
@@ -278,6 +272,31 @@ async function createSession({ mode, duration, phone, profile }) {
       }
     }
   });
+
+  // Pairing-code sessions do not reliably emit a QR event. Request the code
+  // directly after the socket has started instead of waiting for update.qr.
+  if (mode === 'pairing' && !state.creds.registered) {
+    job.pairingStarted = true;
+    job.status = 'requesting_code';
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      if (job.status === 'disconnected' || job.status === 'error') {
+        throw new Error(job.error || 'WhatsApp connection closed before a pairing code was ready.');
+      }
+      const code = await socket.requestPairingCode(phone);
+      if (!job.connectionHandled && job.status !== 'disconnected' && job.status !== 'error') {
+        job.pairingCode = String(code).match(/.{1,4}/g)?.join('-') || String(code);
+        job.status = 'enter_code';
+      }
+    } catch (e) {
+      if (!job.connectionHandled) {
+        job.status = 'error';
+        job.error = e.message || 'Could not generate pairing code.';
+        try { socket.end(undefined); } catch {}
+        if (duration === 'short') safeRemove(authDir);
+      }
+    }
+  }
   return job;
 }
 
