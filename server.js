@@ -67,7 +67,7 @@ function decryptSession(record) {
 }
 async function saveSessionRecord(job) {
   const collection = await getSessionsCollection();
-  const encrypted = encryptSession(job.session);
+  const encrypted = encryptSession(job.authBundle || job.session);
   const record = {
     _id: job.id,
     phoneNumber: cleanPhone(job.phone || ''),
@@ -84,12 +84,13 @@ async function readStoredSession(id) {
   const collection = await getSessionsCollection();
   const record = await collection.findOne({ _id: id });
   if (!record) return null;
+  if (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now()) return null;
   return {
     id: record._id,
     status: record.status,
     mode: record.mode,
     duration: record.duration,
-    session: decryptSession(record),
+    session: record.duration === 'short' ? 'BELTAH-SHORT~' + record._id : decryptSession(record),
     expiresAt: record.expiresAt || null
   };
 }
@@ -263,10 +264,14 @@ async function createSession({ mode, duration, phone, profile }) {
         const linkedNumber = cleanPhone(phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0]);
         job.phone = linkedNumber;
         // Export every multi-file auth JSON (credentials and Signal keys), not creds.json alone.
-        job.session = exportAuth(authDir, linkedNumber);
+        job.authBundle = exportAuth(authDir, linkedNumber);
+        job.session = job.authBundle;
         job.sessionReady = true;
         await saveSessionRecord(job);
         job.stored = true;
+        // Short sessions use an expiring MongoDB reference, matching the
+        // reference project. If storage fails, the full bundle remains usable.
+        if (duration === 'short') job.session = 'BELTAH-SHORT~' + job.id;
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
       } catch (e) {
