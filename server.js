@@ -2,6 +2,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { MongoClient } = require('mongodb');
 const QRCode = require('qrcode');
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
@@ -11,6 +12,7 @@ app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
+const SESSION_PREFIX = process.env.SESSION_PREFIX || 'BELTAH~';
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
 const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
 const MONGODB_URI = process.env.MONGODB_URI || '';
@@ -39,6 +41,7 @@ async function getSessionsCollection() {
           await client.connect();
           const collection = client.db(MONGODB_DB).collection('sessions');
           await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
+          await collection.createIndex({ shortId: 1 }, { unique: true, sparse: true });
           await collection.createIndex({ phoneNumber: 1, createdAt: -1 });
           mongoClient = client;
           sessionsCollection = collection;
@@ -70,6 +73,7 @@ async function saveSessionRecord(job) {
   const encrypted = encryptSession(job.authBundle || job.session);
   const record = {
     _id: job.id,
+    ...(job.shortId ? { shortId: job.shortId } : {}),
     phoneNumber: cleanPhone(job.phone || ''),
     mode: job.mode,
     duration: job.duration,
@@ -82,7 +86,7 @@ async function saveSessionRecord(job) {
 }
 async function readStoredSession(id) {
   const collection = await getSessionsCollection();
-  const record = await collection.findOne({ _id: id });
+  const record = await collection.findOne({ $or: [{ _id: id }, { shortId: id }] });
   if (!record) return null;
   if (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now()) return null;
   return {
@@ -90,8 +94,8 @@ async function readStoredSession(id) {
     status: record.status,
     mode: record.mode,
     duration: record.duration,
-    session: record.duration === 'short' ? 'BELTAH-SHORT~' + record._id : decryptSession(record),
-    sessionBundle: record.duration === 'short' ? decryptSession(record) : undefined,
+    session: decryptSession(record),
+    sessionRef: record.shortId ? SESSION_PREFIX + record.shortId : null,
     expiresAt: record.expiresAt || null
   };
 }
@@ -173,12 +177,13 @@ function exportAuth(dir, phoneNumber) {
     }
   }
   walk(dir);
-  return 'BELTAH-MD~' + Buffer.from(JSON.stringify({
+  const payload = JSON.stringify({
     format: 'BELTAH-MD-AUTH-V1',
     phoneNumber: phoneNumber || null,
     createdAt: new Date().toISOString(),
     files
-  })).toString('base64url');
+  });
+  return SESSION_PREFIX + zlib.gzipSync(Buffer.from(payload, 'utf8')).toString('base64');
 }
 function publicJob(job) {
   return { id: job.id, status: job.status, mode: job.mode, duration: job.duration,
@@ -268,11 +273,12 @@ async function createSession({ mode, duration, phone, profile }) {
         job.authBundle = exportAuth(authDir, linkedNumber);
         job.session = job.authBundle;
         job.sessionReady = true;
+        if (duration === 'short') job.shortId = crypto.randomBytes(9).toString('base64url').slice(0, 12);
         await saveSessionRecord(job);
         job.stored = true;
-        // Short sessions use an expiring MongoDB reference, matching the
-        // reference project. If storage fails, the full bundle remains usable.
-        if (duration === 'short') job.session = 'BELTAH-SHORT~' + job.id;
+        // Both durations use the ZIP's BELTAH~ wire format. Short IDs resolve
+        // through MongoDB to this exact same compressed full-session string.
+        if (duration === 'short') job.session = SESSION_PREFIX + job.shortId;
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
       } catch (e) {
@@ -347,7 +353,6 @@ app.get('/api/session/:id', async (req, res) => {
     return res.json({
       ...publicJob(job),
       session: job.session || null,
-      sessionBundle: job.duration === 'short' && job.stored ? job.authBundle : undefined,
       sessionReady: Boolean(job.sessionReady),
       stored: Boolean(job.stored),
       sessionDelivered: Boolean(job.sessionDelivered),
@@ -367,7 +372,7 @@ app.delete('/api/session/:id', async (req, res) => {
   if (job) await stopJob(job, true);
   try {
     const collection = await getSessionsCollection();
-    await collection.deleteOne({ _id: req.params.id });
+    await collection.deleteOne({ $or: [{ _id: req.params.id }, { shortId: req.params.id }] });
   } catch {}
   res.json({ success: true });
 });
