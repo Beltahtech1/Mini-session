@@ -1,0 +1,38 @@
+name: Session Portal CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm install --omit=dev
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.js
+          node --check public/app.js
+      - name: Smoke-test HTTP server
+        run: |
+          PORT=3010 SESSION_API_KEY=ci-test-key MONGODB_URI=mongodb://127.0.0.1:27017/beltah_ci DATA_DIR=/tmp/beltah-session-ci node server.js > /tmp/beltah-session.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:3010/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/beltah-session.log
+          exit 1
