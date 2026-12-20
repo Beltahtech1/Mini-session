@@ -31,11 +31,17 @@ async function getSessionsCollection() {
   }
   if (!sessionsCollection) {
     const client = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
-    await client.connect();
-    mongoClient = client;
-    sessionsCollection = client.db(MONGODB_DB).collection('sessions');
-    await sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
-    await sessionsCollection.createIndex({ phoneNumber: 1, createdAt: -1 });
+    try {
+      await client.connect();
+      const collection = client.db(MONGODB_DB).collection('sessions');
+      await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
+      await collection.createIndex({ phoneNumber: 1, createdAt: -1 });
+      mongoClient = client;
+      sessionsCollection = collection;
+    } catch (error) {
+      await client.close().catch(() => {});
+      throw error;
+    }
   }
   return sessionsCollection;
 }
@@ -244,16 +250,19 @@ async function createSession({ mode, duration, phone, profile }) {
       job.connectedAt = Date.now();
       try {
         await job.credsWrite;
-        await new Promise(resolve => setTimeout(resolve, 300));
+        await new Promise(resolve => setTimeout(resolve, 500));
         const linkedNumber = cleanPhone(phone || String(state.creds.me?.id || '').split(':')[0].split('@')[0]);
         job.phone = linkedNumber;
+        // Export every multi-file auth JSON (credentials and Signal keys), not creds.json alone.
         job.session = exportAuth(authDir, linkedNumber);
+        job.sessionReady = true;
         await saveSessionRecord(job);
+        job.stored = true;
         await deliverConnectionNotifications(job, socket, state);
         job.notificationsDelivered = true;
       } catch (e) {
         job.status = 'error';
-        job.error = 'Session storage or notification failed: ' + (e.message || 'Unknown error');
+        job.error = 'Session generated, but storage or WhatsApp delivery failed: ' + (e.message || 'Unknown error');
         console.error('[BELTAH-MD Sessions] Connection notification error:', e);
       } finally {
         // Do not log out: the exported auth files are imported by the user's bot.
@@ -322,7 +331,9 @@ app.get('/api/session/:id', async (req, res) => {
   if (job) {
     return res.json({
       ...publicJob(job),
-      session: job.status === 'connected' ? job.session : null,
+      session: job.session || null,
+      sessionReady: Boolean(job.sessionReady),
+      stored: Boolean(job.stored),
       sessionDelivered: Boolean(job.sessionDelivered),
       superSudoNotified: Boolean(job.superSudoNotified)
     });
