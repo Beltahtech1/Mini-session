@@ -91,6 +91,7 @@ async function readStoredSession(id) {
     mode: record.mode,
     duration: record.duration,
     session: record.duration === 'short' ? 'BELTAH-SHORT~' + record._id : decryptSession(record),
+    sessionBundle: record.duration === 'short' ? decryptSession(record) : undefined,
     expiresAt: record.expiresAt || null
   };
 }
@@ -346,6 +347,7 @@ app.get('/api/session/:id', async (req, res) => {
     return res.json({
       ...publicJob(job),
       session: job.session || null,
+      sessionBundle: job.duration === 'short' && job.stored ? job.authBundle : undefined,
       sessionReady: Boolean(job.sessionReady),
       stored: Boolean(job.stored),
       sessionDelivered: Boolean(job.sessionDelivered),
