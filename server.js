@@ -17,6 +17,7 @@ const MONGODB_DB = process.env.MONGODB_DB || 'beltah_md_sessions';
 const SESSION_ENCRYPTION_KEY = process.env.SESSION_ENCRYPTION_KEY || '';
 let mongoClient;
 let sessionsCollection;
+let mongoConnecting;
 const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_ORIGIN || 'https://beltah-md-sessions.vercel.app').split(',').map(value => value.trim()).filter(Boolean);
 const CHANNEL_JID = '120363407815709489@newsletter';
 const CHANNEL_NAME = 'BELTAH-MD';
@@ -30,18 +31,25 @@ async function getSessionsCollection() {
     throw new Error('SESSION_ENCRYPTION_KEY must be a 64-character hexadecimal key.');
   }
   if (!sessionsCollection) {
-    const client = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
-    try {
-      await client.connect();
-      const collection = client.db(MONGODB_DB).collection('sessions');
-      await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
-      await collection.createIndex({ phoneNumber: 1, createdAt: -1 });
-      mongoClient = client;
-      sessionsCollection = collection;
-    } catch (error) {
-      await client.close().catch(() => {});
-      throw error;
+    if (!mongoConnecting) {
+      mongoConnecting = (async () => {
+        const client = new MongoClient(MONGODB_URI, { maxPoolSize: 10, serverSelectionTimeoutMS: 10000 });
+        try {
+          await client.connect();
+          const collection = client.db(MONGODB_DB).collection('sessions');
+          await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, sparse: true });
+          await collection.createIndex({ phoneNumber: 1, createdAt: -1 });
+          mongoClient = client;
+          sessionsCollection = collection;
+        } catch (error) {
+          await client.close().catch(() => {});
+          throw error;
+        } finally {
+          mongoConnecting = null;
+        }
+      })();
     }
+    await mongoConnecting;
   }
   return sessionsCollection;
 }
