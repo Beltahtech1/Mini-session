@@ -14,7 +14,6 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const SHORT_TTL = 30 * 60 * 1000;
 const SESSION_PREFIX = process.env.SESSION_PREFIX || 'BELTAH~';
 const MAX_ACTIVE_JOBS = Number(process.env.MAX_ACTIVE_JOBS || 4);
-const SESSION_API_KEY = process.env.SESSION_API_KEY || '';
 const MONGODB_URI = process.env.MONGODB_URI || '';
 const MONGODB_DB = process.env.MONGODB_DB || 'beltah_md_sessions';
 const SESSION_ENCRYPTION_KEY = process.env.SESSION_ENCRYPTION_KEY || '';
@@ -113,13 +112,6 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
-  next();
-});
-app.use('/api', (req, res, next) => {
-  if (!SESSION_API_KEY) return res.status(503).json({ error: 'Session service is not configured. Set SESSION_API_KEY on the backend host.' });
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  const a = Buffer.from(supplied); const b = Buffer.from(SESSION_API_KEY);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'Invalid service access key.' });
   next();
 });
 app.use(express.json({ limit: '1mb' }));
