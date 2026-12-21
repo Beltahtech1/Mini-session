@@ -1,4 +1,14 @@
 {
   "version": 2,
-  "outputDirectory": "public"
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/pair",
+      "destination": "/pair.html"
+    },
+    {
+      "source": "/qr",
+      "destination": "/qr.html"
+    }
+  ]
 }
