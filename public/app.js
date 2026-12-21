@@ -3,8 +3,6 @@ let mode = 'pairing';
 let duration = 'long';
 let jobId = null;
 let pollTimer = null;
-let accessKey = '';
-
 const $ = (id) => document.getElementById(id);
 
 document.querySelectorAll('[data-mode]').forEach((button) => {
@@ -32,8 +30,6 @@ $('generate').addEventListener('click', start);
 
 async function start() {
   clearInterval(pollTimer);
-  accessKey = $('access-key').value.trim();
-  if (!accessKey) return showError('Enter your service access key.');
   const phone = $('phone').value.trim().replace(/\D/g, '');
   if (mode === 'pairing' && !/^\d{8,15}$/.test(phone)) return showError('Enter a valid WhatsApp number with country code.');
 
@@ -45,7 +41,7 @@ async function start() {
   try {
     const response = await fetch(API_BASE + '/api/session', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessKey },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, duration, phone, profile: $('profile').value })
     });
     const data = await response.json();
@@ -64,7 +60,6 @@ async function poll() {
   if (!jobId) return;
   try {
     const response = await fetch(API_BASE + '/api/session/' + encodeURIComponent(jobId), {
-      headers: { Authorization: 'Bearer ' + accessKey },
       cache: 'no-store'
     });
     const data = await response.json();
