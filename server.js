@@ -115,6 +115,8 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '1mb' }));
+app.get('/pair', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'pair.html')));
+app.get('/qr', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'qr.html')));
 app.use(express.static(path.join(__dirname, 'public')));
 app.disable('x-powered-by');
 
@@ -368,7 +370,7 @@ app.delete('/api/session/:id', async (req, res) => {
   } catch {}
   res.json({ success: true });
 });
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'Beltah-MD Sessions' }));
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'Beltah-MD Sessions', storage: MONGODB_URI ? 'MongoDB' : 'Not configured' }));
 
 setInterval(() => {
   for (const job of jobs.values()) {
